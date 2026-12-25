@@ -1,0 +1,68 @@
+name: Compiler APK VAYGO
+
+on:
+  workflow_dispatch:
+    inputs:
+      site_url:
+        description: "Adresse du site VAYGO en ligne (https://...)"
+        required: true
+        type: string
+        default: "https://vaygoga.netlify.app"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Décompresser vaygo.zip
+        run: unzip -q vaygo.zip -d source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Préparer le projet Capacitor
+        env:
+          CAPACITOR_SERVER_URL: ${{ inputs.site_url }}
+        run: |
+          [[ "$CAPACITOR_SERVER_URL" == https://* ]] || { echo "L'adresse doit commencer par https://"; exit 1; }
+          mkdir -p app/out
+          cp source/vaygo_fix_work/capacitor.config.ts app/
+          cd app
+          echo '<!doctype html><meta charset="utf-8"><title>VAYGO</title>' > out/index.html
+          npm init -y
+          npm install @capacitor/core@8 @capacitor/android@8
+          npm install -D @capacitor/cli@8 typescript@5
+          npx cap add android
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+
+      - name: Ajouter l'icône
+        run: |
+          ICON=$(ls icon.png icon.jpg icon.jpeg 2>/dev/null | head -n 1 || true)
+          if [ -n "$ICON" ]; then
+            mkdir -p app/assets
+            convert "$ICON" -auto-orient -resize 1024x1024 -background '#ffffff' -gravity center -extent 1024x1024 app/assets/logo.png
+            cd app
+            npm install -D @capacitor/assets@3
+            npx capacitor-assets generate --android --iconBackgroundColor '#ffffff' --iconBackgroundColorDark '#ffffff' --splashBackgroundColor '#ffffff' --splashBackgroundColorDark '#ffffff'
+          else
+            echo "Icône introuvable : ajoute icon.png à la racine du dépôt"; exit 1
+          fi
+
+      - name: Compiler l'APK
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VAYGO-apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
